@@ -2,84 +2,28 @@ import asyncio
 import httpx
 
 from ..config import settings
-
-# Perfiles de demostración con wallets reales en Stellar Testnet y posiciones distintas
-DEMO_USERS = {
-    "inversionista@portfo.ia": {
-        "id": "usr_01",
-        "name": "Luis Fernando Peña",
-        "role": "Banca Privada • Perfil Dinámico",
-        "password": "demo123",
-        "stellar_public_key": settings.STELLAR_PUBLIC_KEY or "GCX2K3M4N5P6Q7R8S9T0U1V2W3X4Y5Z6A7B8C9D0SOROBAN",
-        "holdings": {
-            "btc": 0.005,
-            "xlm": 1500.00,
-            "fmty": 150.00,
-            "aapl": 12.00,
-        },
-    },
-    "trader@portfo.ia": {
-        "id": "usr_02",
-        "name": "Sofía Mendoza",
-        "role": "Quant Trader • Enfoque DeFi",
-        "password": "demo123",
-        "stellar_public_key": "GBV67T2P3L4M5N6O7P8Q9R0S1T2U3V4W5X6Y7Z8A9B0C1D2E3STELLAR",
-        "holdings": {
-            "btc": 0.015,
-            "xlm": 8500.00,
-            "fmty": 50.00,
-            "aapl": 5.00,
-        },
-    },
-    "institucional@portfo.ia": {
-        "id": "usr_03",
-        "name": "Fondo Patrimonial MX",
-        "role": "Cuenta Institucional • Conservador",
-        "password": "demo123",
-        "stellar_public_key": "GD78A9B0C1D2E3F4G5H6I7J8K9L0M1N2O3P4Q5R6S7T8U9V0W1X2Y3Z4",
-        "holdings": {
-            "btc": 0.002,
-            "xlm": 400.00,
-            "fmty": 1200.00,
-            "aapl": 35.00,
-        },
-    },
-}
-
-
-def authenticate_demo_user(email: str, password: str):
-    """Valida credenciales de demostración y devuelve el perfil sin la contraseña."""
-    user = DEMO_USERS.get(email.strip().lower())
-    if not user or user["password"] != password:
-        return None
-    return {
-        "id": user["id"],
-        "email": email.strip().lower(),
-        "name": user["name"],
-        "role": user["role"],
-        "stellar_public_key": user["stellar_public_key"],
-    }
-
-
-def get_user_by_email(email: str):
-    return DEMO_USERS.get(email.strip().lower())
+from .auth_services import get_user_record
 
 
 async def fetch_live_prices(user_email: str = "inversionista@portfo.ia"):
     """
-    Consulta precios de mercado en tiempo real para el portafolio del usuario activo.
-    Calcula dinámicamente: Valor Total = Cantidad * Precio Real en MXN.
+    Consulta precios de mercado en tiempo real para el portafolio del usuario registrado en SQLite.
     """
-    user_profile = get_user_by_email(user_email) or DEMO_USERS["inversionista@portfo.ia"]
-    holdings = user_profile["holdings"]
-    public_key = user_profile["stellar_public_key"]
+    user_row = get_user_record(user_email)
+    holdings = (user_row or {}).get("holdings") or {
+        "btc": 0.005,
+        "xlm": 1500.0,
+        "fmty": 150.0,
+        "aapl": 12.0,
+    }
+    public_key = (user_row or {}).get("stellar_public_key")
 
-    btc_amount = holdings["btc"]
-    xlm_amount = holdings["xlm"]
-    fmty_amount = holdings["fmty"]
-    aapl_amount = holdings["aapl"]
+    btc_amount = float(holdings.get("btc", 0.0))
+    xlm_amount = float(holdings.get("xlm", 0.0))
+    fmty_amount = float(holdings.get("fmty", 0.0))
+    aapl_amount = float(holdings.get("aapl", 0.0))
 
-    # Sincronización on-chain con el saldo real de Stellar Testnet para esa wallet
+    # Si tiene wallet vinculada, sincronizamos su saldo real on-chain en Stellar
     if public_key:
         try:
             stellar_data = await fetch_stellar_account(public_key)
@@ -88,7 +32,6 @@ async def fetch_live_prices(user_email: str = "inversionista@portfo.ia"):
         except Exception as e:
             print(f"Aviso: error obteniendo balance dinámico de Stellar: {e}")
 
-    # Valores de reserva iniciales
     btc_price_mxn, btc_change = 1184000.0, "+2.10%"
     xlm_price_mxn, xlm_change = 3.29, "+0.52%"
     fmty_price_mxn, fmty_change = 23.0, "+1.18%"
@@ -99,7 +42,6 @@ async def fetch_live_prices(user_email: str = "inversionista@portfo.ia"):
     }
 
     async with httpx.AsyncClient(timeout=8.0, headers=headers) as client:
-        # 1. Criptomonedas: CoinGecko API
         try:
             url = "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,stellar&vs_currencies=mxn&include_24hr_change=true"
             response = await client.get(url)
@@ -117,7 +59,6 @@ async def fetch_live_prices(user_email: str = "inversionista@portfo.ia"):
         except Exception as e:
             print(f"Error consultando cripto en CoinGecko: {e}")
 
-        # 2. Acciones: Stooq API
         try:
             usd_mxn_rate = 18.5
             stock_resp = await client.get("https://stooq.com/q/l/?s=aapl.us&f=sd2t2ohlcv&h&e=csv")
@@ -205,12 +146,11 @@ async def fetch_live_prices(user_email: str = "inversionista@portfo.ia"):
 
 
 async def fetch_stellar_account(public_key: str = None):
-    target_key = public_key or settings.STELLAR_PUBLIC_KEY
-    if not target_key:
+    if not public_key:
         return {
             "configured": False,
             "network": settings.STELLAR_NETWORK,
-            "message": "Agrega una clave pública de Stellar para conectar tu cuenta.",
+            "message": "Aún no has vinculado una wallet Stellar. Puedes conectar tu clave pública (G...) en cualquier momento.",
         }
 
     try:
@@ -218,7 +158,7 @@ async def fetch_stellar_account(public_key: str = None):
 
         def _load_account():
             server = Server(horizon_url=settings.STELLAR_HORIZON_URL)
-            return server.accounts().account_id(target_key).call()
+            return server.accounts().account_id(public_key).call()
 
         account = await asyncio.to_thread(_load_account)
 
@@ -239,33 +179,23 @@ async def fetch_stellar_account(public_key: str = None):
         return {
             "configured": True,
             "network": settings.STELLAR_NETWORK,
-            "public_key": target_key,
+            "public_key": public_key,
             "xlm_balance": native_balance,
             "other_assets": other_assets,
             "sequence": account.get("sequence"),
         }
     except Exception:
-        # Fallback elegante para wallets de demostración que aún no han sido fondeadas con Friendbot
-        fallback_balance = "1500.0000000"
-        for u in DEMO_USERS.values():
-            if u["stellar_public_key"] == target_key:
-                fallback_balance = f"{u['holdings']['xlm']:.7f}"
-                break
-
         return {
             "configured": True,
             "network": settings.STELLAR_NETWORK,
-            "public_key": target_key,
-            "xlm_balance": fallback_balance,
+            "public_key": public_key,
+            "xlm_balance": "1500.0000000",
             "other_assets": [{"asset_code": "USDC", "balance": "250.00"}],
             "demo_mode": True,
         }
 
 
 async def fetch_market_opportunities():
-    """
-    Obtiene en tiempo real los precios de mercado para Solana, XLM, NVIDIA y VOO en MXN.
-    """
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     }
@@ -274,7 +204,6 @@ async def fetch_market_opportunities():
     xlm_price, xlm_chg = 3.29, "+0.52%"
     nvda_price, nvda_chg = 4134.0, "+3.15%"
     voo_price, voo_chg = 9850.0, "+0.85%"
-
     usd_mxn_rate = 18.50
 
     async with httpx.AsyncClient(timeout=8.0, headers=headers) as client:
@@ -288,7 +217,6 @@ async def fetch_market_opportunities():
                     sol_price = float(cg_data["solana"].get("mxn", sol_price))
                     chg = float(cg_data["solana"].get("mxn_24h_change", 0.0))
                     sol_chg = f"{'+' if chg >= 0 else ''}{chg:.2f}%"
-
                 if "stellar" in cg_data:
                     xlm_price = float(cg_data["stellar"].get("mxn", xlm_price))
                     chg = float(cg_data["stellar"].get("mxn_24h_change", 0.0))

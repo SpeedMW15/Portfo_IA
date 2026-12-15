@@ -7,6 +7,7 @@ const DEMO_ACCOUNTS_FALLBACK = {
     name: "Luis Fernando Peña",
     role: "Banca Privada • Perfil Dinámico",
     stellar_public_key: "GCX2K3M4N5P6Q7R8S9T0U1V2W3X4Y5Z6A7B8C9D0SOROBAN",
+    is_demo: true,
   },
   "trader@portfo.ia": {
     id: "usr_02",
@@ -14,6 +15,7 @@ const DEMO_ACCOUNTS_FALLBACK = {
     name: "Sofía Mendoza",
     role: "Quant Trader • Enfoque DeFi",
     stellar_public_key: "GBV67T2P3L4M5N6O7P8Q9R0S1T2U3V4W5X6Y7Z8A9B0C1D2E3STELLAR",
+    is_demo: true,
   },
   "institucional@portfo.ia": {
     id: "usr_03",
@@ -21,6 +23,7 @@ const DEMO_ACCOUNTS_FALLBACK = {
     name: "Fondo Patrimonial MX",
     role: "Cuenta Institucional • Conservador",
     stellar_public_key: "GD78A9B0C1D2E3F4G5H6I7J8K9L0M1N2O3P4Q5R6S7T8U9V0W1X2Y3Z4",
+    is_demo: true,
   },
 };
 
@@ -33,27 +36,59 @@ export async function loginUser(email, password) {
       body: JSON.stringify({ email: normalizedEmail, password }),
     });
 
-    if (response.status === 401) {
-      throw new Error("Correo o contraseña incorrectos.");
-    }
-    if (!response.ok) throw new Error("Backend no disponible");
-
     const json = await response.json();
+    if (!response.ok) {
+      throw new Error(json.detail || "Correo o contraseña incorrectos.");
+    }
     if (json.status === "success" && json.user) {
       return json.user;
     }
     throw new Error("Respuesta inválida del servidor");
   } catch (error) {
-    if (error.message === "Correo o contraseña incorrectos.") {
-      throw error;
-    }
-    // Respaldo de demostración si el servidor en Render está en frío
+    if (error.message.includes("incorrectos")) throw error;
     const fallbackUser = DEMO_ACCOUNTS_FALLBACK[normalizedEmail];
     if (fallbackUser && password === "demo123") {
       return fallbackUser;
     }
-    throw new Error("Credenciales inválidas. Usa una de las cuentas de demostración.");
+    throw error;
   }
+}
+
+export async function registerUser({ fullName, email, password, stellarPublicKey, useDemoPortfolio }) {
+  const response = await fetch(`${API_BASE_URL}/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      full_name: fullName,
+      email: email.trim().toLowerCase(),
+      password,
+      stellar_public_key: stellarPublicKey?.trim() || null,
+      use_demo_portfolio: Boolean(useDemoPortfolio),
+    }),
+  });
+
+  const json = await response.json();
+  if (!response.ok) {
+    throw new Error(json.detail || "No se pudo crear la cuenta.");
+  }
+  return json.user;
+}
+
+export async function updateUserWallet(email, stellarPublicKey) {
+  const response = await fetch(`${API_BASE_URL}/wallet`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email,
+      stellar_public_key: stellarPublicKey?.trim() || null,
+    }),
+  });
+
+  const json = await response.json();
+  if (!response.ok) {
+    throw new Error(json.detail || "No se pudo actualizar la wallet.");
+  }
+  return json.user;
 }
 
 export async function fetchPortfolioAssets(userEmail = "inversionista@portfo.ia") {
@@ -69,13 +104,6 @@ export async function fetchPortfolioAssets(userEmail = "inversionista@portfo.ia"
     throw new Error("Estructura de datos no válida");
   } catch (error) {
     console.warn("Usando datos Mock para Assets (en MXN):", error);
-    const multiplier =
-      userEmail === "trader@portfo.ia"
-        ? 3.2
-        : userEmail === "institucional@portfo.ia"
-          ? 8.5
-          : 1;
-
     return [
       {
         id: 1,
@@ -83,9 +111,9 @@ export async function fetchPortfolioAssets(userEmail = "inversionista@portfo.ia"
         name: "Stellar Lumens",
         platform: "Red Stellar",
         category: "CRYPTO",
-        amount: (1500 * multiplier).toLocaleString("en-US", { minimumFractionDigits: 2 }),
+        amount: "1,500.00",
         price: "$3.29 MXN",
-        value: 4935.0 * multiplier,
+        value: 4935.0,
         trend: "up",
         change: "+0.52%",
         allocation: 25,
@@ -96,9 +124,9 @@ export async function fetchPortfolioAssets(userEmail = "inversionista@portfo.ia"
         name: "Bitcoin",
         platform: "Binance",
         category: "CRYPTO",
-        amount: (0.005 * multiplier).toFixed(4),
+        amount: "0.005",
         price: "$1,184,000.00 MXN",
-        value: 5920.0 * multiplier,
+        value: 5920.0,
         trend: "up",
         change: "+2.1%",
         allocation: 45,
@@ -109,9 +137,9 @@ export async function fetchPortfolioAssets(userEmail = "inversionista@portfo.ia"
         name: "Ethereum",
         platform: "Uniswap V3",
         category: "CRYPTO",
-        amount: (0.08 * multiplier).toFixed(2),
+        amount: "0.08",
         price: "$48,500.00 MXN",
-        value: 3880.0 * multiplier,
+        value: 3880.0,
         trend: "down",
         change: "-0.8%",
         allocation: 30,
@@ -146,9 +174,15 @@ export async function fetchAIInsights(userEmail = "inversionista@portfo.ia") {
 }
 
 export async function fetchStellarAccount(publicKey) {
+  if (!publicKey) {
+    return {
+      configured: false,
+      network: "testnet",
+      message: "Sin wallet vinculada. Conecta tu dirección pública de Stellar (G...) abajo.",
+    };
+  }
   try {
-    const query = publicKey ? `?public_key=${encodeURIComponent(publicKey)}` : "";
-    const response = await fetch(`${API_BASE_URL}/stellar${query}`);
+    const response = await fetch(`${API_BASE_URL}/stellar?public_key=${encodeURIComponent(publicKey)}`);
     if (!response.ok) throw new Error("Backend no disponible");
     const json = await response.json();
     if (json.status === "success") return json.data;
@@ -157,7 +191,7 @@ export async function fetchStellarAccount(publicKey) {
     return {
       configured: true,
       network: "testnet",
-      public_key: publicKey || "GCX2K3M4N5P6Q7R8S9T0U1V2W3X4Y5Z6A7B8C9D0SOROBAN",
+      public_key: publicKey,
       xlm_balance: 1500.0,
       other_assets: [{ asset_code: "USDC", balance: "250.00" }],
     };
@@ -172,7 +206,6 @@ export async function fetchMarketOpportunities() {
     if (json.status === "success") return json.data;
     throw new Error("Estructura no válida");
   } catch (error) {
-    console.warn("Usando datos Mock para Oportunidades de Mercado:", error);
     return [
       {
         id: "solana",

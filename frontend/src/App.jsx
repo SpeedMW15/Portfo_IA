@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   loginUser,
+  registerUser,
+  updateUserWallet,
   fetchPortfolioAssets,
   fetchAIInsights,
   fetchStellarAccount,
@@ -107,13 +109,29 @@ function AiActionBadge({ action, isDark }) {
 }
 
 // ============================================================
-// PANTALLA DE LOGIN (BÓVEDA PRIVADA)
+// PANTALLA DE LOGIN Y REGISTRO (SQLITE BACKEND)
 // ============================================================
-function LoginScreen({ onLoginSuccess, isDark, toggleTheme }) {
+function AuthScreen({ onAuthSuccess, isDark, toggleTheme }) {
+  const [mode, setMode] = useState('login');
+  const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('inversionista@portfo.ia');
   const [password, setPassword] = useState('demo123');
+  const [stellarWallet, setStellarWallet] = useState('');
+  const [useDemoPortfolio, setUseDemoPortfolio] = useState(true);
   const [authLoading, setAuthLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  const switchMode = (newMode) => {
+    setMode(newMode);
+    setErrorMsg('');
+    if (newMode === 'register') {
+      setEmail('');
+      setPassword('');
+    } else {
+      setEmail('inversionista@portfo.ia');
+      setPassword('demo123');
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -121,23 +139,32 @@ function LoginScreen({ onLoginSuccess, isDark, toggleTheme }) {
     setErrorMsg('');
     setAuthLoading(true);
     try {
-      const userData = await loginUser(email, password);
-      onLoginSuccess(userData);
+      if (mode === 'login') {
+        const userData = await loginUser(email, password);
+        onAuthSuccess(userData);
+      } else {
+        const userData = await registerUser({
+          fullName,
+          email,
+          password,
+          stellarPublicKey: stellarWallet,
+          useDemoPortfolio
+        });
+        onAuthSuccess(userData);
+      }
     } catch (err) {
-      setErrorMsg(err.message || 'No se pudo iniciar sesión.');
+      setErrorMsg(err.message || 'Ocurrió un error al procesar la solicitud.');
     } finally {
       setAuthLoading(false);
     }
   };
 
   const handleQuickSelect = async (presetEmail) => {
-    setEmail(presetEmail);
-    setPassword('demo123');
     setErrorMsg('');
     setAuthLoading(true);
     try {
       const userData = await loginUser(presetEmail, 'demo123');
-      onLoginSuccess(userData);
+      onAuthSuccess(userData);
     } catch (err) {
       setErrorMsg(err.message);
     } finally {
@@ -151,16 +178,17 @@ function LoginScreen({ onLoginSuccess, isDark, toggleTheme }) {
   const mutedText = isDark ? 'text-white/30' : 'text-slate-400';
   const subtleBorder = isDark ? 'border-white/[0.08]' : 'border-slate-200/80';
   const cardBg = isDark ? 'bg-[#0D1012]' : 'bg-white';
+  const inputBg = isDark
+    ? 'bg-white/[0.03] border-white/10 text-white focus:border-[#D6B36A]'
+    : 'bg-[#FAF9F5] border-slate-200 text-slate-900 focus:border-[#B58A42]';
 
   return (
     <div className={`min-h-screen ${pageBg} ${primaryText} flex flex-col justify-between relative overflow-hidden transition-colors duration-500 px-5 py-8`}>
-      {/* Glows ambientales */}
       <div className="fixed inset-0 pointer-events-none overflow-hidden">
         <div className={`absolute -top-40 -left-40 w-[550px] h-[550px] rounded-full blur-[150px] ${isDark ? 'bg-emerald-500/[0.04]' : 'bg-emerald-500/[0.05]'}`} />
         <div className={`absolute bottom-[-200px] right-[-100px] w-[600px] h-[600px] rounded-full blur-[160px] ${isDark ? 'bg-amber-400/[0.03]' : 'bg-amber-400/[0.06]'}`} />
       </div>
 
-      {/* Barra superior mínima */}
       <div className="relative z-10 max-w-5xl w-full mx-auto flex justify-between items-center">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#D8BA78] via-[#B99651] to-[#80612D] p-[1px]">
@@ -182,43 +210,81 @@ function LoginScreen({ onLoginSuccess, isDark, toggleTheme }) {
         </button>
       </div>
 
-      {/* Tarjeta central de acceso */}
-      <div className={`relative z-10 max-w-md w-full mx-auto my-auto rounded-[28px] border ${subtleBorder} ${cardBg} p-8 sm:p-10 shadow-[0_30px_100px_rgba(0,0,0,.22)]`}>
-        <div className="text-center mb-7">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-[#D6B36A]/25 bg-[#D6B36A]/[0.06] mb-4">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-            <span className="text-[9px] uppercase tracking-[0.2em] text-[#B58A42] font-medium">Acceso Institucional • Demo</span>
-          </div>
-          <h2 className="text-2xl sm:text-3xl font-medium tracking-tight" style={{ fontFamily: DISPLAY_FONT }}>
-            Bóveda Patrimonial
+      <div className={`relative z-10 max-w-md w-full mx-auto my-6 rounded-[28px] border ${subtleBorder} ${cardBg} p-8 sm:p-9 shadow-[0_30px_100px_rgba(0,0,0,.22)]`}>
+        <div className={`grid grid-cols-2 p-1 rounded-2xl border mb-6 ${isDark ? 'bg-white/[0.02] border-white/[0.07]' : 'bg-[#F5F4F0] border-slate-200'}`}>
+          <button
+            type="button"
+            onClick={() => switchMode('login')}
+            className={`py-2 rounded-xl text-[10px] uppercase tracking-[0.16em] font-semibold transition-all ${
+              mode === 'login'
+                ? isDark
+                  ? 'bg-[#1A2023] text-[#E3C47F] shadow'
+                  : 'bg-white text-[#8A6A32] shadow-sm'
+                : mutedText
+            }`}
+          >
+            Iniciar Sesión
+          </button>
+          <button
+            type="button"
+            onClick={() => switchMode('register')}
+            className={`py-2 rounded-xl text-[10px] uppercase tracking-[0.16em] font-semibold transition-all ${
+              mode === 'register'
+                ? isDark
+                  ? 'bg-[#1A2023] text-[#E3C47F] shadow'
+                  : 'bg-white text-[#8A6A32] shadow-sm'
+                : mutedText
+            }`}
+          >
+            Crear Registro
+          </button>
+        </div>
+
+        <div className="text-center mb-6">
+          <h2 className="text-2xl font-medium tracking-tight" style={{ fontFamily: DISPLAY_FONT }}>
+            {mode === 'login' ? 'Bóveda Patrimonial' : 'Alta de Inversionista'}
           </h2>
-          <p className={`text-xs mt-2 ${secondaryText}`}>
-            Ingresa con tu cuenta para sincronizar tu portafolio y billetera Stellar on-chain.
+          <p className={`text-xs mt-1.5 ${secondaryText}`}>
+            {mode === 'login'
+              ? 'Accede a tu portafolio consolidado y análisis cuantitativo.'
+              : 'Crea tu cuenta personal. La wallet Stellar es completamente opcional.'}
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-3.5">
+          {mode === 'register' && (
+            <div>
+              <label className={`block text-[9px] uppercase tracking-[0.2em] mb-1 ${mutedText}`}>
+                Nombre completo
+              </label>
+              <input
+                type="text"
+                required
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="Ej. Carlos Ramírez"
+                className={`w-full px-4 py-2.5 rounded-xl border text-xs outline-none transition-colors ${inputBg}`}
+              />
+            </div>
+          )}
+
           <div>
-            <label className={`block text-[9px] uppercase tracking-[0.2em] mb-1.5 ${mutedText}`}>
-              Correo del titular
+            <label className={`block text-[9px] uppercase tracking-[0.2em] mb-1 ${mutedText}`}>
+              Correo electrónico
             </label>
             <input
               type="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="inversionista@portfo.ia"
-              className={`w-full px-4 py-3 rounded-xl border text-xs font-mono outline-none transition-colors ${
-                isDark
-                  ? 'bg-white/[0.03] border-white/10 text-white focus:border-[#D6B36A]'
-                  : 'bg-[#FAF9F5] border-slate-200 text-slate-900 focus:border-[#B58A42]'
-              }`}
+              placeholder="tu@correo.com"
+              className={`w-full px-4 py-2.5 rounded-xl border text-xs font-mono outline-none transition-colors ${inputBg}`}
             />
           </div>
 
           <div>
-            <label className={`block text-[9px] uppercase tracking-[0.2em] mb-1.5 ${mutedText}`}>
-              Clave de acceso
+            <label className={`block text-[9px] uppercase tracking-[0.2em] mb-1 ${mutedText}`}>
+              Contraseña
             </label>
             <input
               type="password"
@@ -226,13 +292,52 @@ function LoginScreen({ onLoginSuccess, isDark, toggleTheme }) {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
-              className={`w-full px-4 py-3 rounded-xl border text-xs font-mono outline-none transition-colors ${
-                isDark
-                  ? 'bg-white/[0.03] border-white/10 text-white focus:border-[#D6B36A]'
-                  : 'bg-[#FAF9F5] border-slate-200 text-slate-900 focus:border-[#B58A42]'
-              }`}
+              className={`w-full px-4 py-2.5 rounded-xl border text-xs font-mono outline-none transition-colors ${inputBg}`}
             />
           </div>
+
+          {mode === 'register' && (
+            <>
+              <div>
+                <div className="flex justify-between items-center mb-1">
+                  <label className={`text-[9px] uppercase tracking-[0.2em] ${mutedText}`}>
+                    Wallet Stellar (Opcional)
+                  </label>
+                  <span className="text-[8px] uppercase tracking-wider text-emerald-500">Solo lectura</span>
+                </div>
+                <input
+                  type="text"
+                  value={stellarWallet}
+                  onChange={(e) => setStellarWallet(e.target.value)}
+                  placeholder="G... (Dejar vacío para vincular después)"
+                  className={`w-full px-4 py-2.5 rounded-xl border text-[11px] font-mono outline-none transition-colors ${inputBg}`}
+                />
+              </div>
+
+              <label
+                className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${
+                  isDark
+                    ? 'border-white/[0.08] bg-white/[0.02] hover:border-[#D6B36A]/30'
+                    : 'border-slate-200 bg-[#FAF9F5] hover:border-[#B58A42]/30'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={useDemoPortfolio}
+                  onChange={(e) => setUseDemoPortfolio(e.target.checked)}
+                  className="mt-0.5 accent-[#D6B36A]"
+                />
+                <div>
+                  <p className={`text-[11px] font-medium ${primaryText}`}>
+                    Activar portafolio demo precargado
+                  </p>
+                  <p className={`text-[10px] leading-relaxed ${mutedText}`}>
+                    Inicia con posiciones simuladas (BTC, XLM, FMTY14, AAPL) para probar la IA al instante.
+                  </p>
+                </div>
+              </label>
+            </>
+          )}
 
           {errorMsg && (
             <div className="px-3.5 py-2.5 rounded-xl border border-rose-500/20 bg-rose-500/10 text-rose-400 text-[11px]">
@@ -243,45 +348,50 @@ function LoginScreen({ onLoginSuccess, isDark, toggleTheme }) {
           <button
             type="submit"
             disabled={authLoading}
-            className="w-full py-3.5 rounded-xl bg-gradient-to-r from-[#D8BA78] via-[#C49E56] to-[#9E7B3B] text-[#0D1012] font-semibold text-xs uppercase tracking-[0.18em] shadow-[0_10px_30px_rgba(214,179,106,.22)] hover:opacity-95 transition-all disabled:opacity-50"
+            className="w-full py-3 rounded-xl bg-gradient-to-r from-[#D8BA78] via-[#C49E56] to-[#9E7B3B] text-[#0D1012] font-semibold text-xs uppercase tracking-[0.18em] shadow-[0_10px_30px_rgba(214,179,106,.22)] hover:opacity-95 transition-all disabled:opacity-50"
           >
-            {authLoading ? 'Verificando bóveda...' : 'Desbloquear Portafolio'}
+            {authLoading
+              ? 'Verificando bóveda...'
+              : mode === 'login'
+                ? 'Entrar a la Bóveda'
+                : 'Crear Cuenta e Ingresar'}
           </button>
         </form>
 
-        {/* Selector rápido de cuentas demo con sus wallets */}
-        <div className={`mt-7 pt-6 border-t ${subtleBorder}`}>
-          <p className={`text-[9px] uppercase tracking-[0.2em] text-center mb-3 ${mutedText}`}>
-            Perfiles de demostración con Wallet asignada
-          </p>
-          <div className="space-y-2">
-            {DEMO_PRESETS.map((preset) => (
-              <button
-                key={preset.email}
-                type="button"
-                disabled={authLoading}
-                onClick={() => handleQuickSelect(preset.email)}
-                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-left transition-all ${
-                  isDark
-                    ? 'border-white/[0.07] bg-white/[0.02] hover:border-[#D6B36A]/40 hover:bg-white/[0.04]'
-                    : 'border-slate-200 bg-[#FAF9F5] hover:border-[#B58A42]/40 hover:bg-white'
-                }`}
-              >
-                <div>
-                  <p className={`text-[11px] font-medium ${primaryText}`}>{preset.label}</p>
-                  <p className={`text-[9px] font-mono ${mutedText}`}>{preset.email}</p>
-                </div>
-                <span className="px-2 py-1 rounded-md text-[9px] font-mono bg-[#D6B36A]/10 text-[#B58A42] border border-[#D6B36A]/20">
-                  {preset.walletTag}
-                </span>
-              </button>
-            ))}
+        {mode === 'login' && (
+          <div className={`mt-6 pt-5 border-t ${subtleBorder}`}>
+            <p className={`text-[9px] uppercase tracking-[0.2em] text-center mb-2.5 ${mutedText}`}>
+              Acceso rápido con cuentas demo
+            </p>
+            <div className="space-y-2">
+              {DEMO_PRESETS.map((preset) => (
+                <button
+                  key={preset.email}
+                  type="button"
+                  disabled={authLoading}
+                  onClick={() => handleQuickSelect(preset.email)}
+                  className={`w-full flex items-center justify-between px-3.5 py-2 rounded-xl border text-left transition-all ${
+                    isDark
+                      ? 'border-white/[0.07] bg-white/[0.02] hover:border-[#D6B36A]/40'
+                      : 'border-slate-200 bg-[#FAF9F5] hover:border-[#B58A42]/40'
+                  }`}
+                >
+                  <div>
+                    <p className={`text-[11px] font-medium ${primaryText}`}>{preset.label}</p>
+                    <p className={`text-[9px] font-mono ${mutedText}`}>{preset.email}</p>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-md text-[9px] font-mono bg-[#D6B36A]/10 text-[#B58A42] border border-[#D6B36A]/20">
+                    {preset.walletTag}
+                  </span>
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       <p className={`relative z-10 text-center text-[9px] uppercase tracking-[0.22em] ${mutedText}`}>
-        Entorno Demostrativo • Red Stellar Testnet & Inferencia Groq AI
+        Bóveda Cuantitativa • Red Stellar Testnet & Groq AI
       </p>
     </div>
   );
@@ -311,7 +421,11 @@ export default function PortfolioDashboard() {
   const [now, setNow] = useState(() => Date.now());
   const [insightsLoading, setInsightsLoading] = useState(false);
 
-  // THEME
+  const [editingWallet, setEditingWallet] = useState(false);
+  const [walletInput, setWalletInput] = useState('');
+  const [walletSaving, setWalletSaving] = useState(false);
+  const [walletError, setWalletError] = useState('');
+
   const [theme, setTheme] = useState(() => {
     const savedTheme = localStorage.getItem('portfolio-theme');
     if (savedTheme === 'light' || savedTheme === 'dark') return savedTheme;
@@ -329,7 +443,6 @@ export default function PortfolioDashboard() {
     setTheme((current) => (current === 'dark' ? 'light' : 'dark'));
   };
 
-  // FONTS
   useEffect(() => {
     if (document.getElementById('portfolio-font-link')) return;
     const link = document.createElement('link');
@@ -340,9 +453,10 @@ export default function PortfolioDashboard() {
     document.head.appendChild(link);
   }, []);
 
-  const handleLoginSuccess = (userData) => {
+  const handleAuthSuccess = (userData) => {
     localStorage.setItem('portfo_ia_user', JSON.stringify(userData));
     setInsights(null);
+    setEditingWallet(false);
     setCurrentUser(userData);
   };
 
@@ -354,7 +468,6 @@ export default function PortfolioDashboard() {
     setInsights(null);
   };
 
-  // DATA LOADING VINCULADO AL USUARIO Y SU WALLET
   const loadData = useCallback(
     async (isInitial) => {
       if (!currentUser) return;
@@ -381,6 +494,23 @@ export default function PortfolioDashboard() {
     [currentUser]
   );
 
+  const handleSaveWallet = async (e) => {
+    e.preventDefault();
+    if (!currentUser || walletSaving) return;
+    setWalletError('');
+    setWalletSaving(true);
+    try {
+      const updatedUser = await updateUserWallet(currentUser.email, walletInput);
+      localStorage.setItem('portfo_ia_user', JSON.stringify(updatedUser));
+      setCurrentUser(updatedUser);
+      setEditingWallet(false);
+    } catch (err) {
+      setWalletError(err.message);
+    } finally {
+      setWalletSaving(false);
+    }
+  };
+
   const handleAnalyzeWithAI = async () => {
     if (insightsLoading || !currentUser) return;
     setInsightsLoading(true);
@@ -406,7 +536,6 @@ export default function PortfolioDashboard() {
     return () => clearInterval(clock);
   }, []);
 
-  // CALCULATIONS
   const totalPortfolioValue = useMemo(
     () => assets.reduce((acc, item) => acc + item.value, 0),
     [assets]
@@ -438,18 +567,16 @@ export default function PortfolioDashboard() {
           ? `hace ${secondsSinceUpdate}s`
           : `hace ${Math.round(secondsSinceUpdate / 60)} min`;
 
-  // Si no hay sesión activa, renderiza la pantalla de Login
   if (!currentUser) {
     return (
-      <LoginScreen
-        onLoginSuccess={handleLoginSuccess}
+      <AuthScreen
+        onAuthSuccess={handleAuthSuccess}
         isDark={isDark}
         toggleTheme={toggleTheme}
       />
     );
   }
 
-  // THEME CLASSES
   const pageBg = isDark ? 'bg-[#080A0C]' : 'bg-[#F5F4F0]';
   const primaryText = isDark ? 'text-white' : 'text-[#17191A]';
   const secondaryText = isDark ? 'text-white/50' : 'text-slate-500';
@@ -491,7 +618,6 @@ export default function PortfolioDashboard() {
     return (
       <div className={`min-h-screen flex items-center justify-center relative overflow-hidden transition-colors duration-500 ${isDark ? 'bg-[#080A0C] text-white' : 'bg-[#F6F5F1] text-slate-900'}`}>
         <style>{motionStyles}</style>
-
         <div className="relative z-10 flex flex-col items-center">
           <div className="relative mb-8">
             <div className={`w-16 h-16 rounded-2xl flex items-center justify-center backdrop-blur-xl transition-colors duration-500 ${isDark ? 'border border-white/10 bg-white/[0.035] shadow-2xl' : 'border border-slate-200 bg-white shadow-[0_20px_60px_rgba(0,0,0,.08)]'}`}>
@@ -501,13 +627,12 @@ export default function PortfolioDashboard() {
             </div>
             <div className="absolute inset-0 rounded-2xl border border-emerald-400/20 animate-ping" />
           </div>
-
           <div className="text-center reveal" style={{ animationDelay: '120ms' }}>
             <p className={`text-[10px] uppercase tracking-[0.45em] mb-3 ${isDark ? 'text-white/40' : 'text-slate-400'}`}>
-              Sincronizando bóveda de {currentUser.name}
+              Cargando perfil de {currentUser.name}
             </p>
             <p className="text-xs uppercase tracking-[0.25em] text-emerald-500 font-medium">
-              Conectando Wallet Stellar
+              Inicializando Bóveda
             </p>
           </div>
         </div>
@@ -519,14 +644,12 @@ export default function PortfolioDashboard() {
     <div className={`min-h-screen ${pageBg} ${primaryText} relative overflow-hidden transition-colors duration-500 selection:bg-emerald-400 selection:text-black`}>
       <style>{motionStyles}</style>
 
-      {/* BACKGROUND */}
       <div className="fixed inset-0 pointer-events-none overflow-hidden">
         <div className={`drift absolute -top-40 -left-40 w-[600px] h-[600px] rounded-full blur-[150px] ${isDark ? 'bg-emerald-500/[0.035]' : 'bg-emerald-500/[0.035]'}`} />
         <div className={`drift-slow absolute top-[35%] -right-60 w-[650px] h-[650px] rounded-full blur-[160px] ${isDark ? 'bg-amber-400/[0.025]' : 'bg-amber-400/[0.045]'}`} />
         <div className={`absolute bottom-[-300px] left-[25%] w-[600px] h-[600px] rounded-full blur-[160px] ${isDark ? 'bg-blue-500/[0.025]' : 'bg-blue-500/[0.02]'}`} />
       </div>
 
-      {/* CONTAINER */}
       <div className="relative z-10 max-w-[1600px] mx-auto px-5 sm:px-8 lg:px-12 py-6 lg:py-9">
 
         {/* HEADER */}
@@ -559,7 +682,6 @@ export default function PortfolioDashboard() {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            {/* Insignia del usuario autenticado */}
             <div className={`flex items-center gap-2.5 px-3.5 py-2 rounded-xl border ${isDark ? 'bg-white/[0.025] border-white/[0.08]' : 'bg-white border-slate-200 shadow-sm'}`}>
               <span className="w-2 h-2 rounded-full bg-emerald-400" />
               <div>
@@ -616,7 +738,6 @@ export default function PortfolioDashboard() {
 
         {/* HERO GRID */}
         <section className="grid grid-cols-1 xl:grid-cols-[1.6fr_1fr] gap-5 mt-7">
-
           {/* TOTAL VALUE */}
           <div className={`reveal relative overflow-hidden rounded-[28px] border ${subtleBorder} transition-shadow duration-500 hover:shadow-[0_35px_120px_rgba(214,179,106,.1)] ${isDark ? 'bg-gradient-to-br from-[#101416] via-[#0D1012] to-[#090B0D] shadow-[0_30px_100px_rgba(0,0,0,.35)]' : 'bg-gradient-to-br from-white via-white to-[#F8F6EF] shadow-[0_25px_70px_rgba(30,30,20,.08)]'}`}>
             <div className="shimmer-line absolute top-0 left-0 right-0 h-px" style={{ backgroundImage: 'linear-gradient(90deg, transparent, rgba(214,179,106,.7), transparent)' }} />
@@ -806,19 +927,65 @@ export default function PortfolioDashboard() {
             )}
           </div>
 
-          {/* STELLAR NETWORK */}
+          {/* STELLAR NETWORK + VINCULACIÓN DE WALLET */}
           <div className={`reveal relative overflow-hidden rounded-[28px] border ${subtleBorder} ${cardBg} shadow-lg p-7 sm:p-8`}>
             <div className="flex items-center justify-between mb-5">
               <div>
                 <p className={`text-[9px] uppercase tracking-[0.28em] ${mutedText}`}>Red Stellar</p>
                 <p className={`text-xs mt-1 ${secondaryText}`}>Billetera on-chain vinculada</p>
               </div>
-              <span className={`px-2.5 py-1 rounded-full border text-[8px] uppercase tracking-[0.15em] ${isDark ? 'border-blue-400/20 text-blue-300 bg-blue-400/[0.05]' : 'border-blue-500/20 text-blue-600 bg-blue-500/[0.05]'}`}>
-                {stellar?.network === 'mainnet' ? 'Mainnet' : 'Testnet'}
-              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWalletInput(currentUser.stellar_public_key || '');
+                    setWalletError('');
+                    setEditingWallet((prev) => !prev);
+                  }}
+                  className={`px-3 py-1 rounded-lg border text-[9px] uppercase tracking-wider font-medium transition-all ${
+                    isDark
+                      ? 'border-[#D6B36A]/30 bg-[#D6B36A]/10 text-[#E3C47F] hover:bg-[#D6B36A]/20'
+                      : 'border-[#B58A42]/30 bg-[#B58A42]/10 text-[#8A6A32] hover:bg-[#B58A42]/20'
+                  }`}
+                >
+                  {editingWallet ? 'Cancelar' : stellar?.configured ? 'Cambiar Wallet' : '+ Conectar Wallet'}
+                </button>
+                <span className={`px-2.5 py-1 rounded-full border text-[8px] uppercase tracking-[0.15em] ${isDark ? 'border-blue-400/20 text-blue-300 bg-blue-400/[0.05]' : 'border-blue-500/20 text-blue-600 bg-blue-500/[0.05]'}`}>
+                  {stellar?.network === 'mainnet' ? 'Mainnet' : 'Testnet'}
+                </span>
+              </div>
             </div>
 
-            {stellar?.configured ? (
+            {editingWallet ? (
+              <form onSubmit={handleSaveWallet} className="space-y-3">
+                <div>
+                  <label className={`block text-[9px] uppercase tracking-[0.18em] mb-1.5 ${mutedText}`}>
+                    Llave Pública Stellar (Comienza con G...)
+                  </label>
+                  <input
+                    type="text"
+                    value={walletInput}
+                    onChange={(e) => setWalletInput(e.target.value)}
+                    placeholder="GCX2K3M4N5P6Q7R8S9T0U1V2W3X4Y5Z6..."
+                    className={`w-full px-3.5 py-2.5 rounded-xl border text-[11px] font-mono outline-none ${
+                      isDark
+                        ? 'bg-white/[0.03] border-white/15 text-white focus:border-[#D6B36A]'
+                        : 'bg-[#FAF9F5] border-slate-200 text-slate-900 focus:border-[#B58A42]'
+                    }`}
+                  />
+                </div>
+                {walletError && <p className="text-[11px] text-rose-400">{walletError}</p>}
+                <div className="flex gap-2">
+                  <button
+                    type="submit"
+                    disabled={walletSaving}
+                    className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#D8BA78] to-[#9E7B3B] text-[#0D1012] text-[10px] font-semibold uppercase tracking-wider"
+                  >
+                    {walletSaving ? 'Guardando...' : 'Guardar Wallet'}
+                  </button>
+                </div>
+              </form>
+            ) : stellar?.configured ? (
               <div className="space-y-4">
                 <div className="flex items-baseline gap-2">
                   <span className={`text-3xl font-medium tracking-[-0.02em] tabular-nums ${primaryText}`} style={{ fontFamily: DISPLAY_FONT }}>
@@ -846,9 +1013,19 @@ export default function PortfolioDashboard() {
               </div>
             ) : (
               <div className={`rounded-xl border border-dashed px-5 py-6 text-center ${isDark ? 'border-white/[0.1]' : 'border-slate-300'}`}>
-                <p className={`text-xs leading-6 ${secondaryText}`}>
-                  {stellar?.message || 'Configura tu cuenta de Stellar para verla aquí.'}
+                <p className={`text-xs leading-6 mb-3 ${secondaryText}`}>
+                  {stellar?.message || 'Aún no tienes una billetera Stellar vinculada a esta cuenta.'}
                 </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWalletInput('');
+                    setEditingWallet(true);
+                  }}
+                  className="px-4 py-2 rounded-xl border border-[#D6B36A]/40 bg-[#D6B36A]/10 text-[#B58A42] text-[10px] font-semibold uppercase tracking-wider"
+                >
+                  Vincular Wallet Stellar ahora
+                </button>
               </div>
             )}
           </div>
@@ -886,7 +1063,6 @@ export default function PortfolioDashboard() {
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* LISTADO DE ACTIVOS */}
             <div className="space-y-3 lg:col-span-1">
               {filteredOpportunities.map((opp) => (
                 <div
@@ -927,7 +1103,6 @@ export default function PortfolioDashboard() {
               ))}
             </div>
 
-            {/* GRÁFICA INTERACTIVA EN TIEMPO REAL */}
             <div className={`lg:col-span-2 rounded-2xl border p-6 flex flex-col justify-between ${isDark ? 'border-white/[0.06] bg-white/[0.015]' : 'border-slate-200 bg-[#FAF9F5]'}`}>
               {selectedAsset ? (
                 <>
@@ -1031,38 +1206,25 @@ export default function PortfolioDashboard() {
                         </div>
                       </div>
                     </td>
-
-                    <td className="px-6 py-5">
-                      <span className={`text-xs ${secondaryText}`}>{item.platform}</span>
-                    </td>
-
+                    <td className="px-6 py-5"><span className={`text-xs ${secondaryText}`}>{item.platform}</span></td>
                     <td className="px-6 py-5">
                       <span className={`inline-flex px-2.5 py-1 rounded-lg border text-[8px] uppercase tracking-[0.15em] ${isDark ? 'border-white/[0.07] bg-white/[0.025] text-white/40' : 'border-slate-200 bg-slate-50 text-slate-500'}`}>
                         {item.category}
                       </span>
                     </td>
-
-                    <td className="px-6 py-5">
-                      <span className={`text-xs font-mono tabular-nums ${secondaryText}`}>{item.amount}</span>
-                    </td>
-
-                    <td className="px-6 py-5">
-                      <span className={`text-xs font-mono tabular-nums ${secondaryText}`}>{item.price}</span>
-                    </td>
-
+                    <td className="px-6 py-5"><span className={`text-xs font-mono tabular-nums ${secondaryText}`}>{item.amount}</span></td>
+                    <td className="px-6 py-5"><span className={`text-xs font-mono tabular-nums ${secondaryText}`}>{item.price}</span></td>
                     <td className="px-6 py-5">
                       <span className={`text-sm font-mono font-medium tabular-nums ${primaryText}`}>
                         ${item.value.toLocaleString('es-MX', { minimumFractionDigits: 2 })} MXN
                       </span>
                     </td>
-
                     <td className="px-6 py-5">
                       <span className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-[10px] font-mono font-medium tabular-nums ${item.trend === 'up' ? 'text-emerald-500 bg-emerald-500/[0.05] border-emerald-500/10' : 'text-rose-500 bg-rose-500/[0.05] border-rose-500/10'}`}>
                         <span>{item.trend === 'up' ? '↗' : '↘'}</span>
                         {item.change}
                       </span>
                     </td>
-
                     <td className="px-6 py-5">
                       <div className="flex items-center gap-3">
                         <span className={`text-[10px] font-mono tabular-nums w-9 ${secondaryText}`}>{item.allocation}%</span>
@@ -1071,7 +1233,6 @@ export default function PortfolioDashboard() {
                         </div>
                       </div>
                     </td>
-
                     <td className="px-6 py-5">
                       <AiActionBadge action={actionsBySymbol[item.symbol]} isDark={isDark} />
                     </td>
@@ -1082,12 +1243,10 @@ export default function PortfolioDashboard() {
           </div>
         </section>
 
-        {/* FOOTER */}
         <footer className="reveal py-8 flex flex-col sm:flex-row justify-between items-center gap-3">
           <p className={`text-[8px] uppercase tracking-[0.22em] ${mutedText}`}>PORTFO.IA — Inteligencia de Patrimonio Privado</p>
           <p className={`text-[8px] uppercase tracking-[0.18em] ${mutedText}`}>Confidencial • Seguro • Institucional</p>
         </footer>
-
       </div>
     </div>
   );

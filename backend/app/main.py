@@ -7,13 +7,16 @@ from .services.exchange_service import (
     fetch_live_prices,
     fetch_stellar_account,
     fetch_market_opportunities,
-    authenticate_demo_user,
+)
+from .services.auth_services import (
+    login_user,
+    register_user,
+    update_user_wallet,
 )
 from .services.ai_service import generate_portfolio_insight
 
-app = FastAPI(title="PortfoIA Quant API", version="1.2")
+app = FastAPI(title="PortfoIA Quant API", version="1.4")
 
-# Habilitar CORS para Vercel y entorno local
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -28,16 +31,52 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class RegisterRequest(BaseModel):
+    full_name: str
+    email: str
+    password: str
+    stellar_public_key: Optional[str] = None
+    use_demo_portfolio: bool = True
+
+
+class WalletUpdateRequest(BaseModel):
+    email: str
+    stellar_public_key: Optional[str] = None
+
+
 @app.post("/api/login")
 async def login(credentials: LoginRequest):
-    user = authenticate_demo_user(credentials.email, credentials.password)
+    user = login_user(credentials.email, credentials.password)
     if not user:
-        raise HTTPException(status_code=401, detail="Credenciales de acceso incorrectas.")
-    return {
-        "status": "success",
-        "token": f"demo-jwt-{user['id']}",
-        "user": user,
-    }
+        raise HTTPException(status_code=401, detail="Correo o contraseña incorrectos.")
+    return {"status": "success", "user": user}
+
+
+@app.post("/api/register")
+async def register(payload: RegisterRequest):
+    try:
+        user = register_user(
+            full_name=payload.full_name,
+            email=payload.email,
+            password=payload.password,
+            stellar_public_key=payload.stellar_public_key,
+            use_demo_portfolio=payload.use_demo_portfolio,
+        )
+        return {"status": "success", "user": user}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.put("/api/wallet")
+async def update_wallet(payload: WalletUpdateRequest):
+    try:
+        user = update_user_wallet(
+            email=payload.email,
+            stellar_public_key=payload.stellar_public_key,
+        )
+        return {"status": "success", "user": user}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.get("/api/assets")
