@@ -5,7 +5,13 @@ import sqlite3
 from pathlib import Path
 from ..config import settings
 
-DB_PATH = Path(__file__).resolve().parent.parent.parent / "portfo_users.db"
+def _resolve_db_path() -> Path:
+    local_path = Path(__file__).resolve().parent.parent.parent / "portfo_users.db"
+    if os.access(local_path.parent, os.W_OK) and not os.getenv("VERCEL"):
+        return local_path
+    return Path("/tmp/portfo_users.db")
+
+DB_PATH = _resolve_db_path()
 
 DEFAULT_HOLDINGS = {"btc": 0.005, "xlm": 1500.0, "fmty": 150.0, "aapl": 12.0}
 EMPTY_HOLDINGS = {"btc": 0.0, "xlm": 0.0, "fmty": 0.0, "aapl": 0.0}
@@ -76,7 +82,6 @@ def init_db():
         conn.commit()
 
 
-# Inicializa la base de datos automáticamente al arrancar FastAPI
 init_db()
 
 

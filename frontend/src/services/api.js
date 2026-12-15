@@ -1,4 +1,10 @@
-const API_BASE_URL = import.meta.env.VITE_API_URL || "/api";
+// Coloca aquí la URL de tu backend en Render si no usas variable de entorno en Vercel (ej. "https://tu-app.onrender.com/api")
+const RENDER_BACKEND_URL = import.meta.env.VITE_API_URL || "";
+
+const RAW_API_URL = (RENDER_BACKEND_URL || "/api").replace(/\/+$/, "");
+const API_BASE_URL = RAW_API_URL.endsWith("/api") ? RAW_API_URL : `${RAW_API_URL}/api`;
+
+const LOCAL_USERS_STORAGE_KEY = "portfo_ia_registered_users";
 
 const DEMO_ACCOUNTS_FALLBACK = {
   "inversionista@portfo.ia": {
@@ -27,6 +33,29 @@ const DEMO_ACCOUNTS_FALLBACK = {
   },
 };
 
+function getLocalStoredUsers() {
+  try {
+    return JSON.parse(localStorage.getItem(LOCAL_USERS_STORAGE_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalStoredUser(user, password) {
+  const users = getLocalStoredUsers();
+  users[user.email] = { ...user, _password: password };
+  localStorage.setItem(LOCAL_USERS_STORAGE_KEY, JSON.stringify(users));
+}
+
+async function parseJsonSafe(response) {
+  const text = await response.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error("BACKEND_UNAVAILABLE");
+  }
+}
+
 export async function loginUser(email, password) {
   const normalizedEmail = email.trim().toLowerCase();
   try {
@@ -36,59 +65,122 @@ export async function loginUser(email, password) {
       body: JSON.stringify({ email: normalizedEmail, password }),
     });
 
-    const json = await response.json();
+    const json = await parseJsonSafe(response);
     if (!response.ok) {
       throw new Error(json.detail || "Correo o contraseña incorrectos.");
     }
     if (json.status === "success" && json.user) {
       return json.user;
     }
-    throw new Error("Respuesta inválida del servidor");
+    throw new Error("BACKEND_UNAVAILABLE");
   } catch (error) {
     if (error.message.includes("incorrectos")) throw error;
+
     const fallbackUser = DEMO_ACCOUNTS_FALLBACK[normalizedEmail];
     if (fallbackUser && password === "demo123") {
       return fallbackUser;
     }
-    throw error;
+    const localUsers = getLocalStoredUsers();
+    const localMatch = localUsers[normalizedEmail];
+    if (localMatch && localMatch._password === password) {
+      const { _password, ...cleanUser } = localMatch;
+      return cleanUser;
+    }
+    throw new Error("Correo o contraseña incorrectos.");
   }
 }
 
 export async function registerUser({ fullName, email, password, stellarPublicKey, useDemoPortfolio }) {
-  const response = await fetch(`${API_BASE_URL}/register`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      full_name: fullName,
-      email: email.trim().toLowerCase(),
-      password,
-      stellar_public_key: stellarPublicKey?.trim() || null,
-      use_demo_portfolio: Boolean(useDemoPortfolio),
-    }),
-  });
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanWallet = stellarPublicKey?.trim().toUpperCase() || null;
 
-  const json = await response.json();
-  if (!response.ok) {
-    throw new Error(json.detail || "No se pudo crear la cuenta.");
+  if (cleanWallet && (!cleanWallet.startsWith("G") || cleanWallet.length < 20)) {
+    throw new Error("La llave pública de Stellar debe comenzar con 'G' y tener 56 caracteres.");
   }
-  return json.user;
+
+  try {
+    const response = await fetch(`${API_BASE_URL}/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        full_name: fullName,
+        email: cleanEmail,
+        password,
+        stellar_public_key: cleanWallet,
+        use_demo_portfolio: Boolean(useDemoPortfolio),
+      }),
+    });
+
+    const json = await parseJsonSafe(response);
+    if (!response.ok) {
+      throw new Error(json.detail || "No se pudo crear la cuenta.");
+    }
+    saveLocalStoredUser(json.user, password);
+    return json.user;
+  } catch (error) {
+    if (error.message.includes("registrado") || error.message.includes("Stellar")) {
+      throw error;
+    }
+
+    const localUsers = getLocalStoredUsers();
+    if (localUsers[cleanEmail] || DEMO_ACCOUNTS_FALLBACK[cleanEmail]) {
+      throw new Error("Este correo electrónico ya está registrado.");
+    }
+
+    const newUser = {
+      id: `usr_${Date.now()}`,
+      email: cleanEmail,
+      name: fullName.trim(),
+      role: useDemoPortfolio ? "Cuenta Demo Activa" : "Portafolio Personal • Stellar",
+      stellar_public_key: cleanWallet || "",
+      is_demo: Boolean(useDemoPortfolio),
+    };
+    saveLocalStoredUser(newUser, password);
+    return newUser;
+  }
 }
 
 export async function updateUserWallet(email, stellarPublicKey) {
-  const response = await fetch(`${API_BASE_URL}/wallet`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      email,
-      stellar_public_key: stellarPublicKey?.trim() || null,
-    }),
-  });
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanWallet = stellarPublicKey?.trim().toUpperCase() || null;
 
-  const json = await response.json();
-  if (!response.ok) {
-    throw new Error(json.detail || "No se pudo actualizar la wallet.");
+  if (cleanWallet && (!cleanWallet.startsWith("G") || cleanWallet.length < 20)) {
+    throw new Error("La llave pública de Stellar debe comenzar con 'G' y tener 56 caracteres.");
   }
-  return json.user;
+
+  try {
+    const response = await fetch(`${API_BASE_URL}/wallet`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: cleanEmail,
+        stellar_public_key: cleanWallet,
+      }),
+    });
+
+    const json = await parseJsonSafe(response);
+    if (!response.ok) {
+      throw new Error(json.detail || "No se pudo actualizar la wallet.");
+    }
+    return json.user;
+  } catch (error) {
+    if (error.message.includes("Stellar")) throw error;
+
+    const localUsers = getLocalStoredUsers();
+    if (localUsers[cleanEmail]) {
+      localUsers[cleanEmail].stellar_public_key = cleanWallet || "";
+      localStorage.setItem(LOCAL_USERS_STORAGE_KEY, JSON.stringify(localUsers));
+      const { _password, ...cleanUser } = localUsers[cleanEmail];
+      return cleanUser;
+    }
+
+    const savedSession = JSON.parse(localStorage.getItem("portfo_ia_user") || "{}");
+    return {
+      ...savedSession,
+      email: cleanEmail,
+      stellar_public_key: cleanWallet || "",
+    };
+  }
 }
 
 export async function fetchPortfolioAssets(userEmail = "inversionista@portfo.ia") {
@@ -97,16 +189,41 @@ export async function fetchPortfolioAssets(userEmail = "inversionista@portfo.ia"
       `${API_BASE_URL}/assets?email=${encodeURIComponent(userEmail)}`
     );
     if (!response.ok) throw new Error("Backend no disponible");
-    const json = await response.json();
+    const json = await parseJsonSafe(response);
     if (json.status === "success" && Array.isArray(json.data)) {
       return json.data;
     }
     throw new Error("Estructura de datos no válida");
   } catch (error) {
-    console.warn("Usando datos Mock para Assets (en MXN):", error);
     return [
       {
         id: 1,
+        symbol: "BTC",
+        name: "Bitcoin",
+        platform: "Binance",
+        category: "CRYPTO",
+        amount: "0.0050",
+        price: "$1,184,000.00 MXN",
+        value: 5920.0,
+        trend: "up",
+        change: "+2.10%",
+        allocation: 12.1,
+      },
+      {
+        id: 2,
+        symbol: "FMTY14",
+        name: "Fibra Monterrey",
+        platform: "GBM",
+        category: "FIBRA",
+        amount: "150.00",
+        price: "$23.00 MXN",
+        value: 3450.0,
+        trend: "up",
+        change: "+1.18%",
+        allocation: 7.1,
+      },
+      {
+        id: 3,
         symbol: "XLM",
         name: "Stellar Lumens",
         platform: "Red Stellar",
@@ -116,33 +233,20 @@ export async function fetchPortfolioAssets(userEmail = "inversionista@portfo.ia"
         value: 4935.0,
         trend: "up",
         change: "+0.52%",
-        allocation: 25,
+        allocation: 10.1,
       },
       {
-        id: 2,
-        symbol: "BTC",
-        name: "Bitcoin",
-        platform: "Binance",
-        category: "CRYPTO",
-        amount: "0.005",
-        price: "$1,184,000.00 MXN",
-        value: 5920.0,
+        id: 4,
+        symbol: "AAPL",
+        name: "Apple Inc.",
+        platform: "Interactive Brokers",
+        category: "ACCIÓN",
+        amount: "12.00",
+        price: "$3,450.00 MXN",
+        value: 41400.0,
         trend: "up",
-        change: "+2.1%",
-        allocation: 45,
-      },
-      {
-        id: 3,
-        symbol: "ETH",
-        name: "Ethereum",
-        platform: "Uniswap V3",
-        category: "CRYPTO",
-        amount: "0.08",
-        price: "$48,500.00 MXN",
-        value: 3880.0,
-        trend: "down",
-        change: "-0.8%",
-        allocation: 30,
+        change: "+0.64%",
+        allocation: 70.7,
       },
     ];
   }
@@ -154,7 +258,7 @@ export async function fetchAIInsights(userEmail = "inversionista@portfo.ia") {
       `${API_BASE_URL}/ai-insights?email=${encodeURIComponent(userEmail)}`
     );
     if (!response.ok) throw new Error("Backend no disponible");
-    const json = await response.json();
+    const json = await parseJsonSafe(response);
     if (json.status === "success") return json.data;
     throw new Error("Estructura no válida");
   } catch (error) {
@@ -163,11 +267,12 @@ export async function fetchAIInsights(userEmail = "inversionista@portfo.ia") {
       recommendation:
         "Mantener posiciones actuales y monitorear el soporte de XLM en la Testnet de Soroban.",
       diversification_tip:
-        "Tu portafolio presenta una distribución óptima en activos de capa 1.",
+        "Tu portafolio presenta una distribución óptima entre renta variable, FIBRAs y activos digitales.",
       actions: [
+        { symbol: "BTC", action: "hold", confidence: 90, reason: "Consolidación en rango alcista." },
+        { symbol: "FMTY14", action: "buy", confidence: 84, reason: "Flujo constante de dividendos en MXN." },
         { symbol: "XLM", action: "buy", confidence: 85, reason: "Tendencia alcista sobre soporte en MXN." },
-        { symbol: "BTC", action: "hold", confidence: 90, reason: "Consolidación en rango." },
-        { symbol: "ETH", action: "buy", confidence: 78, reason: "Divergencia positiva detectada." },
+        { symbol: "AAPL", action: "hold", confidence: 88, reason: "Estabilidad en ingresos de servicios." },
       ],
     };
   }
@@ -178,13 +283,13 @@ export async function fetchStellarAccount(publicKey) {
     return {
       configured: false,
       network: "testnet",
-      message: "Sin wallet vinculada. Conecta tu dirección pública de Stellar (G...) abajo.",
+      message: "Sin wallet vinculada. Conecta tu dirección pública de Stellar (G...) arriba.",
     };
   }
   try {
     const response = await fetch(`${API_BASE_URL}/stellar?public_key=${encodeURIComponent(publicKey)}`);
     if (!response.ok) throw new Error("Backend no disponible");
-    const json = await response.json();
+    const json = await parseJsonSafe(response);
     if (json.status === "success") return json.data;
     throw new Error("Estructura no válida");
   } catch (error) {
@@ -202,7 +307,7 @@ export async function fetchMarketOpportunities() {
   try {
     const response = await fetch(`${API_BASE_URL}/market-opportunities`);
     if (!response.ok) throw new Error("Backend no disponible");
-    const json = await response.json();
+    const json = await parseJsonSafe(response);
     if (json.status === "success") return json.data;
     throw new Error("Estructura no válida");
   } catch (error) {
